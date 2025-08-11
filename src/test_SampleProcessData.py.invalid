@@ -1,0 +1,71 @@
+import sys
+import pytest
+from unittest.mock import MagicMock, patch
+from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame
+from pyspark.sql.functions import col, year, month, dayofmonth
+# Commenting out the awsglue imports as they are causing import errors
+# from awsglue.context import GlueContext
+# from awsglue.job import Job
+# from awsglue.transforms import *
+# from awsglue.utils import getResolvedOptions
+from src.sample import process_data
+
+def transform(spark: SparkSession, df: DataFrame) -> DataFrame:
+    return (
+        df.withColumn("test", year(col("dt")))
+        .withColumn("data", month(col("dt")))
+        .withColumn("msg", dayofmonth(col("dt")))
+    )
+
+@pytest.fixture(scope="module")
+def spark_session():
+    return SparkSession.builder.master("local").appName("pytest").getOrCreate()
+
+@pytest.mark.valid
+def test_successful_data_transformation_and_write(spark_session):
+    mock_df = spark_session.createDataFrame(
+        [("2023-10-01",), ("2023-10-02",)], ["dt"]
+    )
+    with patch("src.sample.process_data.spark.read.parquet", return_value=mock_df) as mock_read_parquet, \
+         patch("src.sample.process_data.DataFrame.write") as mock_write:
+        process_data(spark_session, "mock_source_path", "mock_table_name")
+        mock_read_parquet.assert_called_once_with("s3://data-s3/mock_source_path")
+        mock_write.mode.assert_called_once_with("append")
+        mock_write.partitionBy.assert_called_once_with("test", "data", "msg")
+        mock_write.parquet.assert_called_once_with("s3://data-s3/mock_table_name")
+
+@pytest.mark.invalid
+def test_non_existent_source_path(spark_session):
+    with patch("src.sample.process_data.spark.read.parquet", side_effect=Exception("Path does not exist")):
+        with pytest.raises(Exception, match="Path does not exist"):
+            process_data(spark_session, "non_existent_path", "mock_table_name")
+
+@pytest.mark.valid
+def test_correct_partitioning_of_output_data(spark_session):
+    mock_df = spark_session.createDataFrame(
+        [("2023-10-01",), ("2023-10-02",)], ["dt"]
+    )
+    transformed_df = transform(spark_session, mock_df)
+    with patch("src.sample.process_data.spark.read.parquet", return_value=mock_df), \
+         patch("src.sample.process_data.DataFrame.write") as mock_write:
+        process_data(spark_session, "mock_source_path", "mock_table_name")
+        mock_write.partitionBy.assert_called_once_with("test", "data", "msg")
+
+@pytest.mark.valid
+def test_handling_of_empty_dataframe(spark_session):
+    empty_df = spark_session.createDataFrame([], ["dt"])
+    with patch("src.sample.process_data.spark.read.parquet", return_value=empty_df), \
+         patch("src.sample.process_data.DataFrame.write") as mock_write:
+        process_data(spark_session, "mock_source_path", "mock_table_name")
+        mock_write.mode.assert_not_called()
+
+@pytest.mark.valid
+def test_transformation_logic_with_various_date_formats(spark_session):
+    mock_df = spark_session.createDataFrame(
+        [("2023-10-01",), ("2023/10/02",), ("2023.10.03",)], ["dt"]
+    )
+    transformed_df = transform(spark_session, mock_df)
+    expected_data = [(2023, 10, 1), (2023, 10, 2), (2023, 10, 3)]
+    result_data = transformed_df.select("test", "data", "msg").collect()
+    assert result_data == expected_data
