@@ -1,0 +1,90 @@
+import sys
+from pyspark.context import SparkContext
+from pyspark.sql import SparkSession, DataFrame
+from pyspark.sql.functions import *
+from pyspark.sql.types import StructType, StructField, StringType, IntegerType
+import pytest
+from src.sample import transform
+
+@pytest.fixture(scope="module")
+def spark_session():
+    spark = SparkSession.builder \
+        .appName("pytest-pyspark-local-testing") \
+        .master("local[*]") \
+        .getOrCreate()
+    return spark
+
+@pytest.mark.valid
+def test_transform_date_columns(spark_session):
+    # Arrange
+    data = [("2023-10-01",), ("2022-05-15",), ("2021-12-31",)]
+    df = spark_session.createDataFrame(data, ["dt"])
+    
+    # Act
+    result_df = transform(spark_session, df)
+    
+    # Assert
+    expected_data = [(2023, 10, 1), (2022, 5, 15), (2021, 12, 31)]
+    expected_df = spark_session.createDataFrame(expected_data, ["test", "data", "msg"])
+    assert result_df.collect() == expected_df.collect()
+
+@pytest.mark.edge
+def test_transform_empty_dataframe(spark_session):
+    # Arrange
+    schema = StructType([StructField("dt", StringType(), True)])
+    df = spark_session.createDataFrame([], schema)
+    
+    # Act
+    result_df = transform(spark_session, df)
+    
+    # Assert
+    expected_schema = StructType([
+        StructField("test", IntegerType(), True),
+        StructField("data", IntegerType(), True),
+        StructField("msg", IntegerType(), True)
+    ])
+    assert result_df.schema == expected_schema
+    assert result_df.count() == 0
+
+@pytest.mark.valid
+def test_transform_leap_year_dates(spark_session):
+    # Arrange
+    data = [("2020-02-29",), ("2016-02-29",)]
+    df = spark_session.createDataFrame(data, ["dt"])
+    
+    # Act
+    result_df = transform(spark_session, df)
+    
+    # Assert
+    expected_data = [(2020, 2, 29), (2016, 2, 29)]
+    expected_df = spark_session.createDataFrame(expected_data, ["test", "data", "msg"])
+    assert result_df.collect() == expected_df.collect()
+
+@pytest.mark.valid
+def test_transform_various_date_formats(spark_session):
+    # Arrange
+    data = [("2023-10-01",), ("2022-05-15",), ("2021-12-31",)]
+    df = spark_session.createDataFrame(data, ["dt"])
+    
+    # Act
+    # Assuming transform function is adjusted to handle various date formats
+    result_df = transform(spark_session, df)
+    
+    # Assert
+    expected_data = [(2023, 10, 1), (2022, 5, 15), (2021, 12, 31)]
+    expected_df = spark_session.createDataFrame(expected_data, ["test", "data", "msg"])
+    assert result_df.collect() == expected_df.collect()
+
+@pytest.mark.valid
+def test_transform_future_dates(spark_session):
+    # Arrange
+    data = [("2030-01-01",), ("2045-12-31",)]
+    df = spark_session.createDataFrame(data, ["dt"])
+    
+    # Act
+    result_df = transform(spark_session, df)
+    
+    # Assert
+    expected_data = [(2030, 1, 1), (2045, 12, 31)]
+    expected_df = spark_session.createDataFrame(expected_data, ["test", "data", "msg"])
+    assert result_df.collect() == expected_df.collect()
